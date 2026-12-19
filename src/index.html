@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Reconcile cross-chain bridge transfer exports offline and turn missing, late, and inconsistent receipts into a scoped evidence report.">
+<meta name="theme-color" content="#11352e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Ferryfold — Cross-chain reconciliation</title>
+<style>/* CSS */</style></head>
+<body>
+<a class="skip" href="#workspace">Skip to ledger</a>
+<header class="site"><div class="wrap site-inner"><a class="mark" href="#top" aria-label="Ferryfold home"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="#cbf382" d="M4 4h32v32H4z"/><path stroke="#17382f" stroke-width="2.7" fill="none" d="M11 12c7 0 10 6 10 8s-3 8-10 8m18-16c-7 0-10 6-10 8s3 8 10 8m-18-8h18"/></svg>Ferryfold</a><div class="site-right"><span class="local">Offline workspace</span><a href="#format">CSV format</a></div></div></header>
+<main id="top" class="wrap">
+<section class="intro"><div><p class="eyebrow"><span class="rule"></span> Bridge operations / 01</p><h1>Follow the transfer.<br><em>Find the gap.</em></h1><p class="lede">Compare bridge send and receipt exports. Separate deliveries, wait times and discrepancies without sending your ledgers anywhere.</p></div><div class="intro-buttons"><button type="button" class="ink" id="open-input">Load your exports <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14"><path d="M4 12l8-8M5 4h7v7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button><button type="button" class="ghost" id="demo">Reload sample</button></div></section>
+<section id="inputs" class="panel input-panel" aria-labelledby="inputs-title" hidden>
+<div class="panel-top"><div><p class="eyebrow">01 / Data input</p><h2 id="inputs-title" tabindex="-1">Compare two exports</h2></div><button type="button" class="small" id="close-input">Close</button></div>
+<p class="helper">Use normalized, independent exports for the same set of lanes. Paste text or open files (one per side, up to 4 MB / 20,000 rows each).</p>
+<div class="input-grid">
+<div><label for="sent">Send ledger (source)</label><input id="send-file" type="file" accept=".csv,text/csv,text/plain" aria-label="Open send CSV file"><textarea id="sent" spellcheck="false" autocapitalize="off" placeholder="lane,id,asset,amount,at"></textarea><p class="field-msg" id="send-msg"></p></div>
+<div><label for="received">Receipt ledger (destination)</label><input id="receipt-file" type="file" accept=".csv,text/csv,text/plain" aria-label="Open receipt CSV file"><textarea id="received" spellcheck="false" autocapitalize="off" placeholder="lane,id,asset,amount,at"></textarea><p class="field-msg" id="receipt-msg"></p></div>
+</div><div class="controls inline"><div><label for="asof">Snapshot cutoff (UTC)</label><input id="asof" type="text" required placeholder="2026-12-19T12:00:00Z" spellcheck="false"></div><div><label for="minutes">Review window (min)</label><input id="minutes" type="number" min="1" max="43200" step="1" value="30" required></div><button type="button" class="ink" id="reconcile">Reconcile exports</button><button type="button" class="ghost" id="now">Use current UTC</button></div>
+<p class="alert" id="error" role="alert" hidden></p><p class="helper footnote">Changing inputs does not change the current report until you reconcile. Reloading the sample discards any unsaved input.</p>
+</section>
+<section class="panel chart" id="workspace" aria-labelledby="chart-title">
+<div class="panel-top chart-top"><div><p class="eyebrow">02 / Snapshot</p><h2 id="chart-title">The crossing</h2></div><div class="stamp"><span id="dataset">Synthetic sample</span><span id="snapshot">12:00 UTC · 30 min window</span></div></div>
+<div class="flow">
+<button type="button" id="all-banks" class="source bank-button" aria-pressed="true"><span class="symbol" aria-hidden="true">≡</span><span class="bank-label">Observed IDs<span class="bank-sub">All results</span></span><strong id="bank-count-all">–</strong></button>
+<svg class="tracks" viewBox="0 0 280 190" preserveAspectRatio="none" aria-hidden="true"><path d="M0 95C123 95 130 31 280 31" class="track t-received"/><path d="M0 95H280" class="track t-awaiting"/><path d="M0 95C123 95 130 159 280 159" class="track t-review"/><path d="M0 95C123 95 130 31 280 31M0 95H280M0 95C123 95 130 159 280 159" class="track-dash"/></svg>
+<div class="sinks">
+<button type="button" class="bank-button sink" data-bank="received" aria-pressed="false"><span class="symbol mint" aria-hidden="true">✓</span><span class="bank-label">Received<span class="bank-sub" id="received-split"></span></span><strong id="bank-count-received">–</strong></button>
+<button type="button" class="bank-button sink" data-bank="awaiting" aria-pressed="false"><span class="symbol gold" aria-hidden="true">◷</span><span class="bank-label">Awaiting receipt<span class="bank-sub" id="awaiting-split"></span></span><strong id="bank-count-awaiting">–</strong></button>
+<button type="button" class="bank-button sink" data-bank="review" aria-pressed="false"><span class="symbol rose" aria-hidden="true">!</span><span class="bank-label">Needs review<span class="bank-sub" id="review-split"></span></span><strong id="bank-count-review">–</strong></button>
+</div></div>
+<div class="chart-foot"><p id="scope-line"></p><p><span class="dot"></span> Paired by exact lane + message ID</p></div>
+</section>
+<section class="panel ledger" aria-labelledby="ledger-title">
+<div class="panel-top ledger-top"><div><p class="eyebrow">03 / Evidence</p><h2 id="ledger-title">Transfer ledger</h2></div><div class="exports"><button type="button" class="small" id="csv">Filtered CSV ↓</button><button type="button" class="small" id="json">Filtered JSON ↓</button></div></div>
+<div class="filters"><div><label for="search">Find a lane, message ID or asset</label><input id="search" type="search" placeholder="e.g. eth-arb  /  X-104  /  USDC" autocomplete="off"></div><div><label for="filter">Status</label><select id="filter"><option value="">All statuses</option><optgroup label="Outcome"><option value="bank:received">Received</option><option value="bank:awaiting">Awaiting receipt</option><option value="bank:review">Needs review</option></optgroup><optgroup id="exact-states" label="Specific status"></optgroup></select></div><button type="button" id="clear" class="text-button">Clear filters</button></div>
+<p class="helper count" id="result-count" role="status"></p>
+<div class="table" id="result-table"><table><thead><tr><th scope="col">Message / lane</th><th scope="col">Send</th><th scope="col">Receipt</th><th scope="col">Elapsed*</th><th scope="col">Status</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="pager"><p class="helper">* Send → receipt, or send → snapshot cutoff if no receipt.</p><div><button type="button" class="small" id="prev" aria-label="Previous results page">Previous</button><span id="page"></span><button type="button" class="small" id="next" aria-label="Next results page">Next</button></div></div>
+</section>
+<section id="format" class="format panel"><div><p class="eyebrow">04 / Import reference</p><h2>Bring two flat ledgers.</h2><p>The same five columns describe both sides. A header-only file is valid if one side has no rows. Inputs are in device memory only; reload to clear.</p></div><div><pre><code>lane,id,asset,amount,at
+eth-arb,X-104,USDC,120.50,2026-12-19T11:04:00Z</code></pre><p>Use the same lane label, message ID, asset label and unit on both sides. Quote CSV fields containing commas. Amounts are nonnegative decimals and compared exactly. Duplicate IDs within one lane and side are never auto-matched. A window crossing never proves a failure, and fees or asset aliases are not inferred.</p></div></section>
+</main>
+<footer class="wrap app-footer"><span>Ferryfold / 1.0</span><span>Local evidence, not on-chain verification.</span></footer>
+<dialog id="detail" aria-labelledby="detail-title"><div class="dialog-inner"><div class="panel-top"><div><p class="eyebrow">Row evidence</p><h2 id="detail-title"></h2><p id="detail-lane" class="helper"></p></div><button type="button" class="small" id="close-detail" autofocus>Close</button></div><p id="detail-summary"></p><p id="detail-delta" class="helper" hidden></p><div class="detail-cols" id="detail-rows"></div></div></dialog>
+<script>/* CORE */</script>
+<script>/* UI */</script>
+</body></html>

@@ -5,6 +5,6 @@
   "description": "Offline cross-chain bridge transfer export reconciliation.",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test test/core.test.cjs"
+    "test": "node --test test/core.test.cjs test/report.test.cjs"
   }
 }

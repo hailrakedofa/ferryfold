@@ -8,7 +8,7 @@
     return el;
   };
   const WINDOW=30, LIMIT=25, DEMO_ASOF='2026-12-19T12:00:00Z';
-  let result,name,filtered=[],page=0;
+  let result,name,filtered=[],page=0,loadTicket=0;
   const number=n=>n.toLocaleString('en-US');
   const source=[
     ['eth-arb','X-101','USDC','850','10:21'],['eth-arb','X-102','USDC','1190.2500','10:30'],
@@ -40,6 +40,8 @@
     $('close-input').addEventListener('click',()=>{$('inputs').hidden=true;$('open-input').focus();});
     $('now').addEventListener('click',()=>{$('asof').value=Ferry.iso(Date.now());});
     $('demo').addEventListener('click',()=>loadDemo());
+    $('open-report').addEventListener('click',()=>$('report-file').click());
+    $('report-file').addEventListener('change',()=>openSavedFile());
     $('reconcile').addEventListener('click',()=>apply('Your exports',true));
     $('search').addEventListener('input',()=>render(true));
     $('filter').addEventListener('change',()=>render(true));
@@ -55,7 +57,12 @@
     $('receipt-file').addEventListener('change',()=>readFile('receipt-file','received','receipt-msg'));
     loadDemo();
   }
+  function cancelPendingFile(){
+    loadTicket++;
+    setText('report-progress','');setText('report-error','');$('report-error').hidden=true;
+  }
   function openInputs(){
+    cancelPendingFile();
     $('inputs').hidden=false;
     $('inputs-title').focus();
   }
@@ -69,20 +76,43 @@
     $('asof').value=DEMO_ASOF; $('minutes').value=WINDOW;
     apply('Synthetic sample',false);
   }
+  function replaceView(next,dataset,focus){
+    if($('detail').open)$('detail').close();
+    result=next;name=dataset;resetFilters();render(true);
+    if(focus){
+      $('inputs').hidden=true;
+      $('chart-title').setAttribute('tabindex','-1');$('chart-title').focus();
+    }
+  }
+  async function openSavedFile(){
+    const picker=$('report-file'), file=picker.files[0];
+    if(!file)return;
+    picker.value=''; // Allow choosing the same file again after a failed read.
+    cancelPendingFile();
+    const ticket=loadTicket;
+    setText('report-progress','Reading saved report…');
+    try{
+      if(file.size>Ferry.MAX_REPORT)throw Error('Report exceeds the 64 MiB limit.');
+      const text=await file.text();
+      if(ticket!==loadTicket)return;
+      const next=Ferry.openReport(text);
+      replaceView(next,'Saved report',true);
+      setText('report-progress','Opened '+file.name+'. Your CSV inputs were not changed.');
+    }catch(error){
+      if(ticket!==loadTicket)return;
+      setText('report-progress','');setText('report-error',error.message+' Current view unchanged.');
+      $('report-error').hidden=false;
+    }
+  }
   function apply(dataset,focus){
-    setError('');
+    cancelPendingFile();setError('');
     try{
       let a,b;
       try{a=Ferry.parse($('sent').value);}catch(e){throw Error('Send ledger: '+e.message);}
       try{b=Ferry.parse($('received').value);}catch(e){throw Error('Receipt ledger: '+e.message);}
       const asOf=Ferry.timestamp($('asof').value.trim());
       const minutes=Number($('minutes').value);
-      result=Ferry.compare(a,b,asOf,minutes);
-      name=dataset; resetFilters(); render(true);
-      if(focus){
-        $('inputs').hidden=true;
-        $('chart-title').setAttribute('tabindex','-1');$('chart-title').focus();
-      }
+      replaceView(Ferry.compare(a,b,asOf,minutes),dataset,focus);
     }catch(e){setError(e.message);}
   }
   async function readFile(input,area,msg){
@@ -108,7 +138,9 @@
     render(true);
   }
   function tally(){
-    setText('dataset',name);
+    setText('dataset',name);$('shared-scope').hidden=!result.evidenceOnly;
+    if(result.evidenceOnly)$('chart-title').setAttribute('aria-describedby','dataset shared-scope');
+    else $('chart-title').removeAttribute('aria-describedby');
     setText('snapshot',Ferry.iso(result.asOf).replace('T',' ').replace('Z',' UTC')+' · '+number(result.windowMinutes)+' min');
     const x=result.counts;
     const filt=$('filter').value;
@@ -173,7 +205,7 @@
       row.append(cell);body.append(row);
     }
     const first=filtered.length?page*LIMIT+1:0, last=Math.min((page+1)*LIMIT,filtered.length);
-    setText('result-count',(filtered.length?number(first)+'–'+number(last)+' of ':'')+number(filtered.length)+' '+(filtered.length===1?'ID':'IDs')+(filtered.length!==result.groups.length?' / '+number(result.groups.length)+' in snapshot':'')+' · exports include all filtered pages');
+    setText('result-count',(filtered.length?number(first)+'–'+number(last)+' of ':'')+number(filtered.length)+' '+(filtered.length===1?'ID':'IDs')+(filtered.length!==result.groups.length?' / '+number(result.groups.length)+(result.evidenceOnly?' in saved file':' in snapshot'):'')+' · exports include all filtered pages');
     setText('page',number(page+1)+' / '+number(max));
     $('prev').disabled=page<=0;$('next').disabled=page>=max-1;
     $('csv').disabled=!filtered.length;$('json').disabled=!filtered.length;

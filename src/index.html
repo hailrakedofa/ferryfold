@@ -22,6 +22,7 @@
 </section>
 <section class="panel chart" id="workspace" aria-labelledby="chart-title">
 <div class="panel-top chart-top"><div><p class="eyebrow">02 / Snapshot</p><h2 id="chart-title">The crossing</h2></div><div class="stamp"><span id="dataset">Synthetic sample</span><span id="snapshot">12:00 UTC · 30 min window</span></div></div>
+<p class="scope-notice" id="shared-scope" hidden><strong>Included evidence only.</strong> Counts use the rows saved in this file, not the sender’s entire snapshot.</p>
 <div class="flow">
 <button type="button" id="all-banks" class="source bank-button" aria-pressed="true"><span class="symbol" aria-hidden="true">≡</span><span class="bank-label">Observed IDs<span class="bank-sub">All results</span></span><strong id="bank-count-all">–</strong></button>
 <svg class="tracks" viewBox="0 0 280 190" preserveAspectRatio="none" aria-hidden="true"><path d="M0 95C123 95 130 31 280 31" class="track t-received"/><path d="M0 95H280" class="track t-awaiting"/><path d="M0 95C123 95 130 159 280 159" class="track t-review"/><path d="M0 95C123 95 130 31 280 31M0 95H280M0 95C123 95 130 159 280 159" class="track-dash"/></svg>
@@ -33,7 +34,9 @@
 <div class="chart-foot"><p id="scope-line"></p><p><span class="dot"></span> Paired by exact lane + message ID</p></div>
 </section>
 <section class="panel ledger" aria-labelledby="ledger-title">
-<div class="panel-top ledger-top"><div><p class="eyebrow">03 / Evidence</p><h2 id="ledger-title">Transfer ledger</h2></div><div class="exports"><button type="button" class="small" id="csv">Filtered CSV ↓</button><button type="button" class="small" id="json">Filtered JSON ↓</button></div></div>
+<div class="panel-top ledger-top"><div><p class="eyebrow">03 / Evidence</p><h2 id="ledger-title">Transfer ledger</h2></div><div class="exports"><input type="file" hidden id="report-file" accept=".json,application/json" aria-label="Saved Ferryfold JSON report"><button type="button" class="small" id="open-report">Open saved report…</button><button type="button" class="small" id="csv">Filtered CSV ↓</button><button type="button" class="small" id="json">Filtered JSON ↓</button></div></div>
+<p id="report-progress" class="footnote" role="status"></p>
+<p id="report-error" class="alert" role="alert" hidden></p>
 <div class="filters"><div><label for="search">Find a lane, message ID or asset</label><input id="search" type="search" placeholder="e.g. eth-arb  /  X-104  /  USDC" autocomplete="off"></div><div><label for="filter">Status</label><select id="filter"><option value="">All statuses</option><optgroup label="Outcome"><option value="bank:received">Received</option><option value="bank:awaiting">Awaiting receipt</option><option value="bank:review">Needs review</option></optgroup><optgroup id="exact-states" label="Specific status"></optgroup></select></div><button type="button" id="clear" class="text-button">Clear filters</button></div>
 <p class="helper count" id="result-count" role="status"></p>
 <div class="table" id="result-table"><table><thead><tr><th scope="col">Message / lane</th><th scope="col">Send</th><th scope="col">Receipt</th><th scope="col">Elapsed*</th><th scope="col">Status</th></tr></thead><tbody id="rows"></tbody></table></div>

@@ -39,6 +39,87 @@ def scan(page, label):
         check(not violations, f'{label}: {violations}')
 
 
+def saved_report_flow(context, errors, remote):
+    """A separate recipient window is given only a JSON export, never the source CSVs."""
+    donor=context.new_page()
+    donor.goto(Path(os.environ.get('FERRY_LEGACY_HTML', HTML)).resolve().as_uri())
+    donor.locator('[data-bank=review]').click()
+    raw=export(donor,'json')
+    check(json.loads(raw)['schema']=='ferryfold/reconciliation-v1','original JSON schema preserved')
+    donor.close()
+    receiver=context.new_page()
+    receiver.on('pageerror',lambda err: errors.append(str(err)))
+    receiver.on('request',lambda req: remote.append(req.url) if req.url.startswith(('http:','https:')) else None)
+    receiver.goto(HTML.as_uri())
+    def receive(content,name='shared.json'):
+        receiver.locator('#report-file').set_input_files({'name':name,'mimeType':'application/json','buffer':content.encode()})
+    # Use the actual keyboard-operated file chooser, not an implementation function.
+    receiver.locator('#open-report').focus()
+    with receiver.expect_file_chooser() as choice:
+        receiver.keyboard.press('Enter')
+    choice.value.set_files({'name':'shared.json','mimeType':'application/json','buffer':raw.encode()})
+    receiver.get_by_text('Saved report',exact=True).wait_for()
+    check(receiver.evaluate('document.activeElement.id')=='chart-title','new report focus announced at its heading')
+    check('shared-scope' in receiver.locator('#chart-title').get_attribute('aria-describedby'),'focused heading describes evidence-only scope')
+    check(receiver.locator('#shared-scope').is_visible() and 'Included evidence only.' in text(receiver,'#shared-scope'),'incomplete coverage made explicit')
+    check(text(receiver,'#bank-count-all')=='5' and text(receiver,'#bank-count-review')=='5','report counts use five included IDs, not 15 original IDs')
+    check(text(receiver,'#bank-count-received')=='0' and text(receiver,'#bank-count-awaiting')=='0','other snapshot outcomes not reconstructed')
+    check('after cutoff' not in text(receiver,'#scope-line'),'no claim about original omitted rows')
+    receiver.get_by_role('button',name='Evidence for X-107 in eth-arb').click()
+    check('CSV line 8' in text(receiver,'#detail-rows') and 'CSV line 9' in text(receiver,'#detail-rows'),'both ambiguous sends visible with original line numbers')
+    receiver.keyboard.press('Escape')
+    receiver.locator('#search').fill('X-104')
+    check('1 ID / 5 in saved file' in text(receiver,'#result-count'),'search is scoped to shared evidence')
+    receiver.get_by_role('button',name='Evidence for X-104 in eth-arb').click()
+    check(text(receiver,'#detail-delta')=='Receipt minus send: -2.25 USDC (exact decimal).','recomputed discrepancy')
+    check('CSV line 5' in text(receiver,'#detail-rows') and 'CSV line 4' in text(receiver,'#detail-rows'),'retains original send and receipt line numbers')
+    receiver.keyboard.press('Escape')
+    smaller=export(receiver,'json');parsed=json.loads(smaller)
+    check(parsed['schema']=='ferryfold/evidence-v1' and parsed['reportGroups']==1,'scoped evidence schema')
+    check(not {'acceptedInputRows','excludedAfterCutoff','allSnapshotCounts'}.intersection(parsed),'scoped re-export does not invent original totals')
+    csv_rows=list(csv.DictReader(io.StringIO(export(receiver,'csv'))))
+    check(len(csv_rows)==1 and csv_rows[0]['message_id']=='X-104','CSV export respects saved evidence scope')
+    for bad,detail in [('not json','Not a JSON report'),('{"schema":"unknown"}','Unrecognized report format')]:
+        receive(bad)
+        receiver.get_by_text(detail,exact=False).wait_for()
+        check('Current view unchanged.' in text(receiver,'#report-error'),'clear failure and retained report')
+        check(receiver.locator('#search').input_value()=='X-104' and text(receiver,'#bank-count-all')=='5','failed load preserves previous selection')
+    changed=json.loads(smaller);changed['groups'][0]['exactDelta']='+123'
+    receive(json.dumps(changed))
+    receiver.get_by_text('disagrees with the included rows',exact=False).wait_for()
+    scan(receiver,'invalid saved report')
+    receive(smaller)
+    receiver.get_by_text('1',exact=True).first.wait_for()
+    check(text(receiver,'#bank-count-all')=='1' and receiver.locator('#search').input_value()=='','open narrowed re-export, clear old filter')
+    check(receiver.locator('#report-error').is_hidden(),'same filename retried successfully')
+    receiver.set_viewport_size({'width':320,'height':780})
+    check(receiver.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth'),'saved report and controls fit 320px')
+    scan(receiver,'saved report mobile')
+    receiver.locator('#open-input').click()
+    check('X-101' in receiver.locator('#sent').input_value(),'opening a report preserves existing CSV input')
+    receiver.locator('#reconcile').click()
+    check(receiver.locator('#dataset').text_content()=='Your exports' and text(receiver,'#bank-count-all')=='15','CSV reconciliation replaces saved scope')
+    check(receiver.locator('#shared-scope').is_hidden(),'scope banner cleared for original inputs')
+    # A slow, older file must not replace the user's more recent choice.
+    receiver.evaluate("""() => {
+      const original=File.prototype.text;
+      File.prototype.text=function(){
+        if(this.name!=='slow.json')return original.call(this);
+        return new Promise(resolve=>{window.releaseSlow=async()=>resolve(await original.call(this));});
+      };
+    }""")
+    receive(raw,'slow.json')
+    receiver.wait_for_function("typeof window.releaseSlow==='function'")
+    receiver.locator('#demo').click()
+    receiver.evaluate("async()=>{await window.releaseSlow();await new Promise(r=>setTimeout(r,0));}")
+    check(receiver.locator('#dataset').text_content()=='Synthetic sample' and text(receiver,'#bank-count-all')=='15','late read cannot replace newer selection')
+    empty=parsed.copy();empty.update({'groups':[],'reportGroups':0})
+    receive(json.dumps(empty),'empty.json')
+    receiver.get_by_text('Saved report',exact=True).wait_for()
+    check(text(receiver,'#bank-count-all')=='0' and receiver.locator('#csv').is_disabled(),'empty report remains empty')
+    receiver.close()
+
+
 def run():
     with sync_playwright() as playwright:
         local = os.environ.get('FERRY_CHROMIUM')
@@ -159,6 +240,8 @@ def run():
         scan(page, 'mobile import')
         check(page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'),
               'mobile import no overflow')
+        saved_report_flow(context, errors, remote)
+        check(not remote and not errors,'report reopening: zero network attempts or browser errors')
         print(f'{CHECKS} offline Chromium {browser.version} assertions; network requests: {len(remote)}.')
         browser.close()
 

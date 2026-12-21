@@ -14,6 +14,8 @@ const Ferry = (() => {
   const kinds = Object.keys(states);
   const MAX_ROWS = 20000;
   const MAX_TEXT = 4000000;
+  // Pretty-printed evidence repeats keys/labels and is larger than either source CSV.
+  const MAX_REPORT = 64 * 1024 * 1024;
   const separator = '\u001f';
   const limits = {lane:100,id:160,asset:48};
   const isoPattern = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?Z$/;
@@ -80,6 +82,11 @@ const Ferry = (() => {
     if(touched || record.length || f.length)end();
     return out;
   }
+  function identifier(key, value) {
+    if(typeof value!=='string'||!value||value!==value.trim()||value.length>limits[key]||/[\u0000-\u001f\u007f]/.test(value))
+      throw Error(key+' must contain 1–'+limits[key]+' characters and no control characters or outer whitespace.');
+    return value;
+  }
   function parse(text) {
     const records=csv(text);
     if(!records.length) throw Error('Add a CSV with the header lane,id,asset,amount,at.');
@@ -91,10 +98,7 @@ const Ferry = (() => {
       try{
         if(values.length!==columns.length)throw Error('Expected five fields, found '+values.length+'.');
         const [lane,id,asset,rawAmount,at]=inds.map(i=>values[i].trim());
-        for(const [key,value] of Object.entries({lane,id,asset})){
-          if(!value||value.length>limits[key]||/[\u0000-\u001f\u007f]/.test(value))
-            throw Error(key+' must contain 1–'+limits[key]+' characters and no control characters.');
-        }
+        for(const [key,value] of Object.entries({lane,id,asset}))identifier(key,value);
         return {lane,id,asset,amount:canonical(rawAmount),at:timestamp(at),line};
       }catch(e){throw Error('CSV line '+line+': '+e.message);}
     });
@@ -147,6 +151,53 @@ const Ferry = (() => {
     return {asOf,windowMinutes,omitted,accepted,counts,groups:results};
   }
   const iso=ms=>new Date(ms).toISOString().replace(/\.000Z$/,'Z');
+  // Reconcile the *included* evidence again, never the sender's claimed totals.
+  // The same physical line may occur once on each side (two independent CSVs).
+  function openReport(text) {
+    if(typeof text!=='string'||text.length>MAX_REPORT)throw Error('Report exceeds the 64 MiB limit.');
+    let doc;
+    try { doc=JSON.parse(text.replace(/^\uFEFF/,'')); }
+    catch { throw Error('Not a JSON report. Choose a Ferryfold JSON export.'); }
+    if(!doc||!['ferryfold/reconciliation-v1','ferryfold/evidence-v1'].includes(doc.schema))
+      throw Error('Unrecognized report format. Choose a Ferryfold JSON export.');
+    if(typeof doc.cutoffUtc!=='string')throw Error('Missing report cutoff.');
+    const asOf=timestamp(doc.cutoffUtc), minutes=doc.reviewWindowMinutes;
+    if(!Number.isInteger(minutes)||minutes<1||minutes>43200)throw Error('Invalid report review window.');
+    if(!Array.isArray(doc.groups)||doc.groups.length>MAX_ROWS*2||doc.reportGroups!==doc.groups.length)
+      throw Error('The saved ID count does not match the report, or exceeds the limit.');
+    const included={sent:[],received:[]}, lines={sent:new Set(),received:new Set()}, summaries=new Map();
+    for(const [i,g] of doc.groups.entries()){
+      try{
+        if(!g||typeof g!=='object')throw Error('Missing evidence group.');
+        const lane=identifier('lane',g.lane), id=identifier('id',g.id), key=lane+separator+id;
+        if(summaries.has(key))throw Error('Repeated lane and message ID.');
+        summaries.set(key,g);
+        for(const side of ['sent','received']){
+          if(!Array.isArray(g[side]))throw Error('Missing '+side+' evidence list.');
+          if(included[side].length+g[side].length>MAX_ROWS)throw Error('Source row limit exceeded.');
+          for(const r of g[side]){
+            if(!r||r.lane!==lane||r.id!==id)throw Error('Source row has a different lane or ID.');
+            if(!Number.isSafeInteger(r.line)||r.line<2||r.line>MAX_TEXT+1||lines[side].has(r.line))
+              throw Error('Invalid or repeated source line on the '+side+' side.');
+            lines[side].add(r.line);
+            const asset=identifier('asset',r.asset);
+            if(typeof r.at!=='string'||typeof r.amount!=='string')throw Error('Expected timestamp and amount as text.');
+            const at=timestamp(r.at);
+            if(at>asOf)throw Error('Source row is later than the saved cutoff.');
+            included[side].push({lane,id,asset,at,amount:canonical(r.amount),line:r.line});
+          }
+        }
+        if(g.sent.length+g.received.length===0)throw Error('The group contains no evidence rows.');
+      }catch(error){throw Error('Saved ID '+(i+1)+': '+error.message);}
+    }
+    const result=compare(included.sent,included.received,asOf,minutes);
+    for(const g of result.groups){
+      const prior=summaries.get(g.key);
+      if(g.state!==prior.state||g.elapsed!==prior.elapsed||g.exactDelta!==prior.exactDelta)
+        throw Error('Saved status, timing or amount disagrees with the included rows for '+g.id+'.');
+    }
+    return {...result,evidenceOnly:true};
+  }
   function csvCell(value,untrusted=true){
     let s=String(value??'');
     if(untrusted&&/^\s*[=+\-@\t\r\n]/.test(s))s="'"+s;
@@ -159,12 +210,14 @@ const Ferry = (() => {
       return [iso(result.asOf),result.windowMinutes,g.lane,g.id,g.state,g.sent.length,g.received.length,a?.asset,a?.amount,a?iso(a.at):'',b?.asset,b?.amount,b?iso(b.at):'',g.elapsed===null?'':g.elapsed/1000,g.exactDelta,g.reasons.join('; ')]
         .map((v,i)=>csvCell(v,[2,3,7,10].includes(i))).join(',');
     });
+    const scopeInfo=result.evidenceOnly ? {} :
+      {acceptedInputRows:result.accepted,excludedAfterCutoff:result.omitted,allSnapshotCounts:result.counts};
     return {
       csv:[heading.join(','),...data].join('\r\n')+'\r\n',
-      json: JSON.stringify({schema:'ferryfold/reconciliation-v1',cutoffUtc:iso(result.asOf),reviewWindowMinutes:result.windowMinutes,scope:pattern,reportGroups:groups.length,acceptedInputRows:result.accepted,excludedAfterCutoff:result.omitted,allSnapshotCounts:result.counts,
+      json: JSON.stringify({schema:result.evidenceOnly?'ferryfold/evidence-v1':'ferryfold/reconciliation-v1',cutoffUtc:iso(result.asOf),reviewWindowMinutes:result.windowMinutes,scope:pattern,reportGroups:groups.length,...scopeInfo,
         groups:groups.map(({key,sent,received,...g})=>({...g,sent:sent.map(r=>({...r,at:iso(r.at)})),received:received.map(r=>({...r,at:iso(r.at)}))}))},null,2)+'\n'
     };
   }
-  return {columns,states,kinds,MAX_ROWS,MAX_TEXT,timestamp,canonical,delta,parse,compare,iso,output};
+  return {columns,states,kinds,MAX_ROWS,MAX_TEXT,MAX_REPORT,timestamp,canonical,delta,parse,compare,iso,openReport,output};
 })();
 if(typeof module==='object'&&module.exports)module.exports=Ferry;
